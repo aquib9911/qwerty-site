@@ -12,6 +12,8 @@ const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const mobileMQ = matchMedia('(max-width: 860px)');
+const isMobile = () => mobileMQ.matches;
 const finePointer = matchMedia('(pointer: fine)').matches;
 const catLabel = (c) => (c === 'Digital' ? 'Web' : c);
 
@@ -319,7 +321,7 @@ canvas.addEventListener('pointerleave', () => { S.mouse.inside = false; });
 
 addEventListener('wheel', (e) => {
   if (!S.ready) return;
-  if (e.target.closest('.panel')) return;
+  if (e.target.closest('.panel, .mgal, .m-list, .m-card')) return;
   e.preventDefault();
   if (e.ctrlKey) { S.zoomT = clamp(S.zoomT * Math.exp(e.deltaY * 0.01), 0.55, 1.7); return; }
   const wpp = worldPerPx() * 0.9;
@@ -333,7 +335,12 @@ addEventListener('wheel', (e) => {
 addEventListener('keydown', (e) => {
   if (e.target.closest('input, textarea')) return;
   const step = 0.14;
-  if (e.key === 'Escape') { location.hash = '#/'; return; }
+  if (e.key === 'Escape') {
+    if (M.list) { setList(false); return; }
+    if (M.info) { setInfo(false); return; }
+    location.hash = '#/'; return;
+  }
+  if (M.open) return;
   if (e.key === 'ArrowLeft') S.vel.x -= step;
   else if (e.key === 'ArrowRight') S.vel.x += step;
   else if (e.key === 'ArrowUp') S.vel.y -= step;
@@ -403,8 +410,12 @@ function tick() {
     const damp = Math.pow(0.925, f);
     S.vel.multiplyScalar(damp);
     if (S.vel.lengthSq() < 1e-8) S.vel.set(0, 0);
-    // gentle idle drift after a while
-    if (S.ready && !reduceMotion && !S.active && now - S.lastInteract > 9000) S.off.x += 0.0016 * f;
+    // gentle idle drift after a while: sideways on desktop; on phones the table
+    // creeps forward (cards slide up the screen) a few seconds after you stop
+    if (S.ready && !reduceMotion && !S.active) {
+      if (isMobile()) { if (now - S.lastInteract > 3000) S.off.y += 0.0026 * f; }
+      else if (now - S.lastInteract > 9000) S.off.x += 0.0016 * f;
+    }
     S.speed = lerp(S.speed, S.vel.length(), 0.15);
   } else {
     S.speed = lerp(S.speed, S.vel.length(), 0.3);
@@ -439,7 +450,8 @@ function tick() {
     const c = t.cluster;
     const x = c.px + t.lx, z = c.pz + t.lz;
     t.mesh.position.set(x, 0, z);
-    t.mesh.visible = Math.abs(x) < 20 && Math.abs(z) < 15.5;
+    // t.inGallery: this tile is currently "lifted off" as a card in the phone gallery
+    t.mesh.visible = !t.inGallery && Math.abs(x) < 20 && Math.abs(z) < 15.5;
     if (t.revealAt === undefined && introT >= 0) t.revealAt = 0.35 + Math.hypot(x, z * 1.3) * 0.06 + Math.random() * 0.12;
     if (introT >= 0) t.reveal = reduceMotion ? 1 : clamp((introT - t.revealAt) / 0.9, 0, 1);
     const isA = S.active && S.active === c;
@@ -484,8 +496,12 @@ addEventListener('pointermove', (e) => {
 }, { passive: true });
 
 // ── UI content ────────────────────────────────────────
-// ticker
-$('#ticker').innerHTML = [...NEWS, ...NEWS].map((n) => `<span>${n}</span>`).join('');
+// ticker (studio news on the table; a project's disciplines and services inside a project on phones)
+function setTicker(words) {
+  const loop = words.length < 6 ? [...words, ...words, ...words] : words;
+  $('#ticker').innerHTML = [...loop, ...loop].map((n) => `<span>${n}</span>`).join('');
+}
+setTicker(NEWS);
 
 // filter counts + toggles
 $$('.filters button').forEach((b) => {
@@ -584,6 +600,145 @@ function renderProject(p, cl) {
   });
 }
 
+// ── phone project view ────────────────────────────────
+// On phones a project opens as a full-screen gallery. Its cards lift off the
+// floor one after another and fly up into a full / two-up / full column while
+// the table fades out; closing flies each card back down onto its spot.
+const M = { open: false, cl: null, items: [], timers: [], info: false, list: false };
+const mgal = $('#mgal'), mgrid = $('#mgal-grid'), mscroll = $('#mgal-scroll');
+const mInfo = $('#m-info'), mCard = $('#m-card'), mList = $('#m-list'), tkProj = $('#tk-proj');
+const TILT = 34 * Math.PI / 180; // how far a card leans back while it still lies on the floor
+
+// screen-space box of a tile on the bent floor (null when it isn't on screen)
+function tileRect(t) {
+  if (!t.mesh || t.reveal < 0.5) return null;
+  const p = t.mesh.position, b = shared.uBend.value, hw = t.w / 2, hh = t.h / 2;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [dx, dz] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+    const x = p.x + dx, z = p.z + dz;
+    pv.set(x, t.lift - (x * x * BEND_X + z * z) * b, z).project(camera);
+    if (pv.z > 1) return null;
+    const sx = ((pv.x + 1) / 2) * innerWidth, sy = ((1 - pv.y) / 2) * innerHeight;
+    x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+  }
+  if (x1 < -innerWidth * 0.5 || x0 > innerWidth * 1.5 || y1 < 0 || y0 > innerHeight * 1.2) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+// transform that puts a laid-out card (box `to`) over the floor tile (box `from`), leaning back like the floor
+function onFloor(from, to) {
+  const sx = from.w / to.width, sy = from.h / to.height / Math.cos(TILT);
+  return `translate(${from.x - to.left}px, ${from.y - to.top}px) scale(${sx}, ${sy}) ` +
+    `translateY(${to.height}px) perspective(${to.height * 2.4}px) rotateX(${TILT}rad) translateY(${-to.height}px)`;
+}
+function later(fn, ms) { M.timers.push(setTimeout(fn, ms)); }
+function clearTimers() { M.timers.forEach(clearTimeout); M.timers = []; }
+
+function paintCard(fig, t, p, r) {
+  const src = imageFor(t);
+  if (src) { const img = new Image(); img.alt = `${p.name}: ${t.kind}`; img.decoding = 'async'; img.src = src; fig.appendChild(img); return; }
+  const dpr = Math.min(2, devicePixelRatio), w = Math.round(Math.min(900, r.width * dpr)), h = Math.round(Math.min(900, r.height * dpr));
+  const cv = drawTile(t.kind, p, w, h, t.seed); cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', `${p.name}: ${t.kind}`);
+  fig.appendChild(cv);
+}
+
+function setInfo(on) {
+  M.info = on; mCard.classList.toggle('on', on); mInfo.setAttribute('aria-expanded', String(on));
+  if (on) { mCard.removeAttribute('inert'); setList(false); } else mCard.setAttribute('inert', '');
+}
+function setList(on) {
+  M.list = on; mList.classList.toggle('on', on); tkProj.setAttribute('aria-expanded', String(on));
+  if (on) { mList.removeAttribute('inert'); setInfo(false); } else mList.setAttribute('inert', '');
+}
+mInfo.addEventListener('click', () => setInfo(!M.info));
+tkProj.addEventListener('click', () => setList(!M.list));
+$('#hdr-toggle').addEventListener('click', () => { location.hash = document.body.dataset.view === 'home' ? '#/about' : '#/'; });
+
+// ▾ switcher: every project, grouped by sector
+(() => {
+  const groups = new Map();
+  PROJECTS.forEach((p) => { if (!groups.has(p.sector)) groups.set(p.sector, []); groups.get(p.sector).push(p); });
+  let i = 0;
+  $('#m-list-in').innerHTML = [...groups].map(([sector, list]) =>
+    `<h3>${sector}</h3>${list.map((p) => `<a href="#/project/${p.slug}" data-slug="${p.slug}" style="--i:${i++}">${p.name}</a>`).join('')}`).join('');
+  mList.addEventListener('click', (e) => { if (e.target.closest('a')) setList(false); });
+})();
+
+function openMobile(p, cl) {
+  if (M.open && M.cl === cl) return;
+  clearTimers();
+  const switching = M.open;
+  if (M.cl) M.cl.tiles.forEach((t) => (t.inGallery = false));
+  M.open = true; M.cl = cl;
+  S.vel.set(0, 0); S.fly = null;
+  document.body.classList.remove('m-leaving');
+  document.body.classList.add('m-project');
+  mgal.removeAttribute('inert');
+  setInfo(false); setList(false);
+
+  // strip, switcher and info card
+  $('#tk-name').textContent = p.name;
+  setTicker([...p.cats.map(catLabel), ...p.services]);
+  $$('a', mList).forEach((a) => (a.dataset.slug === p.slug ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+  mCard.innerHTML = `<h2>${p.name}</h2><p>${p.blurb}</p><p class="mc-meta">${p.year} · ${p.sector} · ${p.stat} ${p.statLabel.toLowerCase()}</p>`;
+
+  // lay the cards out in their final full / two-up / full rhythm first, then measure
+  mgrid.innerHTML = ''; mscroll.scrollTop = 0;
+  const n = cl.tiles.length;
+  M.items = cl.tiles.map((t, i) => {
+    let full = i % 3 === 0;
+    if (!full && i % 3 === 1 && i === n - 1) full = true; // a lone half card at the end becomes full width
+    const fig = document.createElement('figure');
+    fig.className = 'mg-item' + (full ? ' f' : '');
+    mgrid.appendChild(fig);
+    return { t, fig };
+  });
+  const rects = M.items.map((it) => it.fig.getBoundingClientRect());
+  M.items.forEach((it, i) => {
+    paintCard(it.fig, it.t, p, rects[i]);
+    const from = switching || reduceMotion ? null : tileRect(it.t);
+    it.fig.style.transition = 'none';
+    it.fig.style.transform = from ? onFloor(from, rects[i]) : `translateY(${Math.round(innerHeight * 0.55)}px) scale(0.94)`;
+    it.fig.style.opacity = from ? '1' : '0';
+  });
+  cl.tiles.forEach((t) => (t.inGallery = true));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    M.items.forEach((it, i) => {
+      const d = i * 75;
+      it.fig.style.transition = `transform 1s var(--ease) ${d}ms, opacity 0.45s ${d}ms`;
+      it.fig.style.transform = 'none'; it.fig.style.opacity = '1';
+    });
+  }));
+}
+
+function closeMobile(instant = false) {
+  if (!M.open) return;
+  clearTimers();
+  M.open = false;
+  setInfo(false); setList(false);
+  mgal.setAttribute('inert', '');
+  setTicker(NEWS);
+  const cl = M.cl, items = M.items;
+  const finish = () => {
+    document.body.classList.remove('m-project', 'm-leaving');
+    mgrid.innerHTML = ''; M.items = []; M.cl = null;
+    cl.tiles.forEach((t) => (t.inGallery = false));
+  };
+  if (instant || reduceMotion) { finish(); return; }
+  document.body.classList.add('m-leaving');
+  // each card flies from wherever it sits in the column back down onto its floor tile (last card first)
+  items.forEach((it, i) => {
+    const box = it.fig.getBoundingClientRect();
+    const to = tileRect(it.t);
+    const d = (items.length - 1 - i) * 55;
+    it.fig.style.transition = `transform 0.95s var(--ease) ${d}ms, opacity 0.25s ${d + (to ? 820 : 450)}ms`;
+    it.fig.style.transform = to ? onFloor(to, box) : `translateY(${Math.round(innerHeight * 0.6)}px) scale(0.9)`;
+    it.fig.style.opacity = '0';
+  });
+  const land = 900 + (items.length - 1) * 55;
+  later(() => cl.tiles.forEach((t) => (t.inGallery = false)), land);
+  later(finish, land + 320);
+}
+
 // ── router ────────────────────────────────────────────
 const panels = { about: $('#p-about'), index: $('#p-index'), contact: $('#p-contact'), project: $('#p-project') };
 function setPanel(name, open) {
@@ -594,25 +749,32 @@ function setPanel(name, open) {
 function route() {
   const [a, b] = location.hash.replace(/^#\/?/, '').split('/');
   const view = a || 'home';
+  const phoneProject = view === 'project' && !!b && isMobile();
   document.body.dataset.view = view;
-  Object.keys(panels).forEach((k) => setPanel(k, k === view));
+  Object.keys(panels).forEach((k) => setPanel(k, k === view && !(k === 'project' && phoneProject)));
   $$('[data-nav]').forEach((n) => (n.dataset.nav === view ? n.setAttribute('aria-current', 'page') : n.removeAttribute('aria-current')));
+  $('#hdr-toggle').setAttribute('aria-label', view === 'home' ? 'About' : 'Close');
   S.highlight = null; S.service = null; peek.classList.remove('on');
   if (view === 'project' && b) {
     const p = PROJECTS.find((x) => x.slug === b);
     if (!p) { location.hash = '#/'; return; }
     const cl = S.pendingCluster && S.pendingCluster.project === p ? S.pendingCluster : nearestCluster(p);
     S.pendingCluster = null; S.active = cl;
-    renderProject(p, cl);
     document.title = `${p.name} – ${FULL}`;
-    requestAnimationFrame(() => { S.zoomT = baseZoom() * (innerWidth < 860 ? 0.9 : 0.8); flyTo(cl, panelShiftWorld()); });
+    if (phoneProject) { openMobile(p, cl); return; }
+    closeMobile(true);
+    renderProject(p, cl);
+    requestAnimationFrame(() => { S.zoomT = baseZoom() * 0.8; flyTo(cl, panelShiftWorld()); });
   } else {
-    if (S.active) S.zoomT = baseZoom();
+    closeMobile();
+    if (S.active && !isMobile()) S.zoomT = baseZoom();
     S.active = null;
     document.title = view === 'home' ? FULL : `${view[0].toUpperCase() + view.slice(1)} – ${FULL}`;
   }
 }
 addEventListener('hashchange', route);
+// switching between phone and desktop widths with a project open swaps gallery ⇄ side panel
+mobileMQ.addEventListener('change', () => { if (S.ready || document.body.classList.contains('ready')) route(); });
 
 // ── loader ────────────────────────────────────────────
 function startGlobe() {

@@ -72,6 +72,10 @@
       <a href="#" class="roll" id="soc2"><span><b>Link</b><b aria-hidden="true">Link</b></span></a>
     </nav>
     <a class="hdr-cta" href="#/contact"><span class="roll-y"><b>Start A Project</b><b aria-hidden="true">Start A Project</b></span></a>
+    <!-- phone only: one button that reads About on the table and Close anywhere else -->
+    <button class="hdr-toggle" type="button" id="hdr-toggle" aria-label="About">
+      <span class="tg"><span class="tg-a">About</span><span class="tg-c" aria-hidden="true">Close</span></span>
+    </button>
   </header>
 
   <!-- ░░ HUD ░░ -->
@@ -79,10 +83,26 @@
   <div class="coord r" aria-hidden="true"><span>Z</span><b id="cz">0.000000</b></div>
 
   <div class="ticker" aria-label="Studio news">
+    <!-- phone project view: current project name + switcher, beside its services -->
+    <button class="tk-proj" type="button" id="tk-proj" aria-expanded="false" aria-controls="m-list">
+      <span class="tk-name" id="tk-name"></span>
+      <svg class="tk-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 3.5h8L6 9.5z" /></svg>
+    </button>
     <div class="ticker-mask"><div class="ticker-track" id="ticker"></div></div>
   </div>
 
   <a class="cta-float" href="#/contact">Start A Project</a>
+
+  <!-- ░░ Phone project view ░░ -->
+  <section class="mgal" id="mgal" aria-label="Project gallery" inert>
+    <div class="mgal-scroll" id="mgal-scroll"><div class="mgal-grid" id="mgal-grid"></div></div>
+  </section>
+  <nav class="m-list" id="m-list" aria-label="All projects" inert><div class="m-list-scroll" id="m-list-in"></div></nav>
+  <div class="m-card" id="m-card" role="dialog" aria-label="Project info" inert></div>
+  <button class="m-info" type="button" id="m-info" aria-expanded="false" aria-controls="m-card">
+    <span class="mi-t">Info</span>
+    <svg class="mi-x" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" /></svg>
+  </button>
 
   <!-- ░░ Panels ░░ -->
   <aside class="panel left" id="p-about" aria-label="About" inert>

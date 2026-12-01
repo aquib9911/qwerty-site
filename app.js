@@ -1,0 +1,681 @@
+import * as THREE from 'three';
+import { BRAND, PROJECTS, NEWS, SERVICES } from './data.js';
+import { drawTile, rng, KIND_POOL, WIDE_OK, shuffle } from './textures.js';
+
+// ── utils ─────────────────────────────────────────────
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const mod = (a, n) => ((a % n) + n) % n;
+const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const finePointer = matchMedia('(pointer: fine)').matches;
+const catLabel = (c) => (c === 'Digital' ? 'Web' : c);
+
+// ── layout constants ──────────────────────────────────
+const CW = 1.4, CH = 1.0, GAP = 0.08;          // cell size (world units)
+const COLS = 6, ROWS = 8, PITCH_X = 5, PITCH_Z = 4;
+const W = COLS * PITCH_X * CW, H = ROWS * PITCH_Z * CH;
+const PXU = 256;                                 // texture px per world unit
+const BASE_BEND = 0.0125;
+const CAM_BASE = new THREE.Vector3(0, 14.2, 10.2);
+const LOOK = new THREE.Vector3(0, 0, -0.2);
+const CAM_INTRO = new THREE.Vector3(0, 40, 3);
+const BG = [24 / 255, 22 / 255, 22 / 255];
+
+// ── brand bits from config ────────────────────────────
+const FULL = [BRAND.name, BRAND.suffix].filter(Boolean).join(' ');
+document.title = FULL;
+$('.hdr-logo .w').textContent = BRAND.name;
+$('.hdr-logo').setAttribute('aria-label', `${FULL} home`);
+$$('.hdr-logo .l, .ld-logo .l').forEach((el) => { el.textContent = BRAND.suffix; el.hidden = !BRAND.suffix; });
+$$('.logo-mark text, .mascot .legend').forEach((el) => (el.textContent = BRAND.name[0]));
+$('#tagr').textContent = BRAND.taglineRight;
+$('.ph.st').textContent = `We Are ${BRAND.name}`;
+['#soc1', '#soc2'].forEach((id, i) => {
+  const s = BRAND.socials[i]; if (!s) return;
+  const a = $(id); a.href = s.href; $$('b', a).forEach((b) => (b.textContent = s.label));
+});
+
+// ── renderer / scene ──────────────────────────────────
+const canvas = $('#gl');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+} catch (e) {
+  $('#ld-pct').textContent = 'WebGL unavailable';
+  throw e;
+}
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setClearColor(new THREE.Color().setRGB(...BG), 1);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.1, 200);
+camera.position.copy(CAM_INTRO);
+camera.lookAt(LOOK);
+
+const shared = {
+  uBend: { value: BASE_BEND },
+  uBg: { value: new THREE.Vector3(...BG) },
+  uTime: { value: 0 },
+};
+
+// grid floor
+const gridMat = new THREE.ShaderMaterial({
+  uniforms: { ...shared, uOffset: { value: new THREE.Vector2() }, uCell: { value: new THREE.Vector2(CW, CH) }, uGridA: { value: 0 } },
+  vertexShader: /* glsl */`
+    uniform float uBend; varying vec2 vXZ; varying float vDist;
+    void main(){
+      vec4 wp = modelMatrix * vec4(position,1.0);
+      vXZ = wp.xz; float d2 = dot(wp.xz, wp.xz);
+      wp.y -= d2 * uBend; vDist = sqrt(d2);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`,
+  fragmentShader: /* glsl */`
+    uniform vec2 uOffset, uCell; uniform float uGridA; varying vec2 vXZ; varying float vDist;
+    void main(){
+      vec2 g = (vXZ + uOffset) / uCell;
+      vec2 fw = fwidth(g);
+      vec2 d = abs(fract(g - 0.5) - 0.5) / max(fw, vec2(1e-4));
+      float l = 1.0 - min(min(d.x, d.y), 1.0);
+      float fade = 1.0 - smoothstep(9.0, 18.0, vDist);
+      gl_FragColor = vec4(1.0, 0.992, 0.86, l * uGridA * fade);
+    }`,
+  transparent: true, depthWrite: false,
+});
+const gridGeo = new THREE.PlaneGeometry(80, 60, 220, 165); gridGeo.rotateX(-Math.PI / 2);
+const grid = new THREE.Mesh(gridGeo, gridMat); grid.frustumCulled = false; grid.renderOrder = 0; scene.add(grid);
+
+const TILE_VS = /* glsl */`
+  uniform float uBend, uLift, uReveal;
+  varying vec2 vUv; varying float vDist;
+  void main(){
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position,1.0);
+    float r = 1.0 - uReveal;
+    wp.y += uLift + r * r * 2.6;
+    float d2 = wp.x*wp.x + wp.z*wp.z;
+    wp.y -= d2 * uBend;
+    vDist = sqrt(d2);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`;
+const TILE_FS = /* glsl */`
+  uniform sampler2D map; uniform vec2 uSize; uniform float uHi, uDim, uReveal; uniform vec3 uBg;
+  varying vec2 vUv; varying float vDist;
+  float sdRound(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q,0.0)) + min(max(q.x,q.y),0.0) - r; }
+  void main(){
+    vec3 col = texture2D(map, vUv).rgb;
+    vec2 p = (vUv - 0.5) * uSize;
+    float d = sdRound(p, uSize * 0.5, 0.05);
+    float aa = fwidth(d) * 1.25;
+    float mask = 1.0 - smoothstep(-aa, 0.0, d);
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(lum), uDim * 0.85);
+    col = mix(col, uBg, uDim * 0.84);
+    col *= 0.9 + 0.14 * uHi;
+    float edge = 1.0 - smoothstep(0.0, aa * 2.5 + 0.004, abs(d + 0.008));
+    col = mix(col, vec3(1.0, 0.992, 0.86), edge * uHi * 0.95);
+    float fog = smoothstep(9.0, 16.5, vDist);
+    col = mix(col, uBg, fog);
+    float a = mask * smoothstep(0.0, 0.55, uReveal) * (1.0 - smoothstep(15.0, 18.0, vDist));
+    gl_FragColor = vec4(col, a);
+  }`;
+
+// ── layout ────────────────────────────────────────────
+function buildLayout() {
+  const clusters = []; let i = 0;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const R = rng(9001 + i * 131);
+    const project = PROJECTS[i % PROJECTS.length];
+    const startCol = c * PITCH_X + (r % 2 ? 2 : 0) + (R() < 0.5 ? 0 : 1);
+    const startRow = r * PITCH_Z + (R() < 0.3 ? 1 : 0);
+    const nRows = R() < 0.08 ? 1 : 2;
+    const kinds = ['wordmark', ...shuffle([...KIND_POOL], R)];
+    const tiles = []; let k = 0;
+    for (let rr = 0; rr < nRows; rr++) {
+      const rowOff = rr === 0 ? 0 : (R() < 0.5 ? 0 : 1);
+      const maxCells = 3 - rowOff;
+      const target = rr === 0 ? 3 : Math.min(maxCells, 2 + Math.floor(R() * 2));
+      let col = startCol + rowOff, used = 0;
+      while (used < target) {
+        const kind = kinds[k % kinds.length]; k++;
+        const span = WIDE_OK.includes(kind) && used + 2 <= target && R() < 0.32 ? 2 : 1;
+        tiles.push({ col, row: startRow + rr, span, kind, seed: i * 977 + k * 31 + 7 });
+        col += span; used += span;
+      }
+    }
+    const minC = Math.min(...tiles.map((t) => t.col)), maxC = Math.max(...tiles.map((t) => t.col + t.span));
+    const minR = Math.min(...tiles.map((t) => t.row)), maxR = Math.max(...tiles.map((t) => t.row + 1));
+    const cx = ((minC + maxC) / 2) * CW, cz = ((minR + maxR) / 2) * CH;
+    const cl = { i, project, cx, cz, tiles, px: 0, pz: 0 };
+    tiles.forEach((t) => {
+      t.w = t.span * CW - GAP; t.h = CH - GAP;
+      t.lx = (t.col + t.span / 2) * CW - cx; t.lz = (t.row + 0.5) * CH - cz;
+      t.cluster = cl; t.lift = 0; t.hi = 0; t.dim = 0; t.reveal = 0;
+    });
+    clusters.push(cl); i++;
+  }
+  return clusters;
+}
+const clusters = buildLayout();
+const tiles = clusters.flatMap((c) => c.tiles);
+
+const geoCache = new Map();
+function tileGeo(w, h) {
+  const key = w.toFixed(3);
+  if (!geoCache.has(key)) { const g = new THREE.PlaneGeometry(w, h, Math.ceil(w * 12), 10); g.rotateX(-Math.PI / 2); geoCache.set(key, g); }
+  return geoCache.get(key);
+}
+const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+function makeMesh(t) {
+  const cv = drawTile(t.kind, t.cluster.project, Math.round(t.w * PXU), Math.round(t.h * PXU), t.seed);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = maxAniso;
+  tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { ...shared, map: { value: tex }, uLift: { value: 0 }, uHi: { value: 0 }, uDim: { value: 0 }, uReveal: { value: 0 }, uSize: { value: new THREE.Vector2(t.w, t.h) } },
+    vertexShader: TILE_VS, fragmentShader: TILE_FS, transparent: true, depthWrite: false,
+  });
+  const m = new THREE.Mesh(tileGeo(t.w, t.h), mat);
+  m.frustumCulled = false; m.renderOrder = 2; scene.add(m);
+  t.mesh = m; t.u = mat.uniforms;
+}
+
+// ── state ─────────────────────────────────────────────
+const baseZoom = () => (innerWidth < 600 ? 1.3 : 1);
+const S = {
+  off: new THREE.Vector2(0, 0), vel: new THREE.Vector2(), dragging: false,
+  zoom: baseZoom(), zoomT: baseZoom(), dz: 0, speed: 0,
+  introStart: -1, ready: false, fly: null,
+  mouse: { x: -999, y: -999, inside: false }, hover: null,
+  filter: null, service: null, highlight: null, active: null,
+  lastInteract: 0,
+};
+// start on a nice spot
+S.off.set(clusters[14].cx, clusters[14].cz - 0.5);
+
+// ── resize ────────────────────────────────────────────
+function hdrH() { return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || $('.hdr').offsetHeight; }
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.setViewOffset(w, h, 0, -hdrH() * 0.42, w, h);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+function worldPerPx() {
+  const dist = camera.position.distanceTo(LOOK);
+  return (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
+}
+
+// ── picking (CPU replica of the bend shader) ──────────
+const pv = new THREE.Vector3();
+function toScreen(x, y, z) { pv.set(x, y, z).project(camera); return [((pv.x + 1) / 2) * innerWidth, ((1 - pv.y) / 2) * innerHeight]; }
+function inQuad(px, py, q) {
+  let sign = 0;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = q[i], [bx, by] = q[(i + 1) % 4];
+    const cr = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+    if (cr !== 0) { const s = Math.sign(cr); if (sign === 0) sign = s; else if (s !== sign) return false; }
+  }
+  return true;
+}
+function pick(mx, my) {
+  const b = shared.uBend.value;
+  for (const t of tiles) {
+    const p = t.mesh.position;
+    if (!t.mesh.visible || t.reveal < 0.5) continue;
+    const hw = t.w / 2, hh = t.h / 2;
+    const q = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([dx, dz]) => {
+      const x = p.x + dx, z = p.z + dz;
+      return toScreen(x, t.lift - (x * x + z * z) * b, z);
+    });
+    if (inQuad(mx, my, q)) return t;
+  }
+  return null;
+}
+
+// ── interaction ───────────────────────────────────────
+const cursor = $('#cursor'), cName = $('.c-name'), cCat = $('.c-cat');
+let cx = innerWidth / 2, cy = innerHeight / 2;
+let down = null, last = null;
+
+function interacted() { S.lastInteract = performance.now(); $('#hint').classList.add('gone'); }
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!S.ready) return;
+  canvas.setPointerCapture(e.pointerId);
+  S.dragging = true; S.fly = null;
+  down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  last = { x: e.clientX, y: e.clientY, t: performance.now() };
+  S.vel.set(0, 0);
+  document.body.classList.add('is-dragging');
+  cursor.classList.add('drag');
+});
+canvas.addEventListener('pointermove', (e) => {
+  S.mouse.x = e.clientX; S.mouse.y = e.clientY; S.mouse.inside = true;
+  if (!S.dragging) return;
+  const now = performance.now();
+  const dx = e.clientX - last.x, dy = e.clientY - last.y, dt = Math.max(1, now - last.t);
+  const wpp = worldPerPx();
+  const mx = -dx * wpp, mz = -dy * wpp * 1.28;
+  S.off.x += mx; S.off.y += mz;
+  S.vel.x = lerp(S.vel.x, (mx / dt) * 16.67, 0.55);
+  S.vel.y = lerp(S.vel.y, (mz / dt) * 16.67, 0.55);
+  last = { x: e.clientX, y: e.clientY, t: now };
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) interacted();
+});
+function endDrag(e) {
+  if (!S.dragging) return;
+  S.dragging = false;
+  document.body.classList.remove('is-dragging'); cursor.classList.remove('drag');
+  if (performance.now() - last.t > 90) S.vel.set(0, 0);
+  const moved = down ? Math.hypot(e.clientX - down.x, e.clientY - down.y) : 99;
+  if (moved < 6 && performance.now() - down.t < 500) {
+    const t = pick(e.clientX, e.clientY);
+    if (t) { S.vel.set(0, 0); S.pendingCluster = t.cluster; location.hash = `#/project/${t.cluster.project.slug}`; }
+    else if (S.active) location.hash = '#/';
+  }
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('pointerleave', () => { S.mouse.inside = false; });
+
+addEventListener('wheel', (e) => {
+  if (!S.ready) return;
+  if (e.target.closest('.panel')) return;
+  e.preventDefault();
+  if (e.ctrlKey) { S.zoomT = clamp(S.zoomT * Math.exp(e.deltaY * 0.01), 0.55, 1.7); return; }
+  const wpp = worldPerPx() * 0.9;
+  const k = e.deltaMode === 1 ? 16 : 1;
+  S.fly = null;
+  S.vel.x += e.deltaX * k * wpp * 0.08;
+  S.vel.y += e.deltaY * k * wpp * 0.08;
+  interacted();
+}, { passive: false });
+
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea')) return;
+  const step = 0.14;
+  if (e.key === 'Escape') { location.hash = '#/'; return; }
+  if (e.key === 'ArrowLeft') S.vel.x -= step;
+  else if (e.key === 'ArrowRight') S.vel.x += step;
+  else if (e.key === 'ArrowUp') S.vel.y -= step;
+  else if (e.key === 'ArrowDown') S.vel.y += step;
+  else if (e.key === '+' || e.key === '=') S.zoomT = clamp(S.zoomT * 0.85, 0.55, 1.7);
+  else if (e.key === '-') S.zoomT = clamp(S.zoomT / 0.85, 0.55, 1.7);
+  else return;
+  S.fly = null; interacted(); e.preventDefault();
+});
+
+$('#zoom-in').onclick = () => (S.zoomT = clamp(S.zoomT * 0.82, 0.55, 1.7));
+$('#zoom-out').onclick = () => (S.zoomT = clamp(S.zoomT / 0.82, 0.55, 1.7));
+$('#surprise').onclick = () => {
+  const p = PROJECTS[Math.floor(Math.random() * PROJECTS.length)];
+  location.hash = `#/project/${p.slug}`;
+};
+
+// touch pinch zoom
+const touches = new Map(); let pinch0 = 0, zoom0 = 1;
+canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') { touches.set(e.pointerId, e); if (touches.size === 2) { const [a, b] = [...touches.values()]; pinch0 = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); zoom0 = S.zoomT; } } });
+canvas.addEventListener('pointermove', (e) => { if (touches.has(e.pointerId)) { touches.set(e.pointerId, e); if (touches.size === 2 && pinch0) { const [a, b] = [...touches.values()]; S.zoomT = clamp(zoom0 * pinch0 / Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), 0.55, 1.7); } } });
+['pointerup', 'pointercancel'].forEach((ev) => canvas.addEventListener(ev, (e) => { touches.delete(e.pointerId); if (touches.size < 2) pinch0 = 0; }));
+
+// ── fly-to ────────────────────────────────────────────
+function panelShiftWorld() {
+  if (innerWidth < 860) return { x: 0, z: 1.6 };
+  const pw = $('#p-project').getBoundingClientRect().width || innerWidth * 0.44;
+  return { x: -(pw / 2) * worldPerPx() * 0.82, z: 0 };
+}
+function nearestCluster(p) {
+  let best = null, bd = Infinity;
+  for (const c of clusters) if (c.project === p) {
+    const d = Math.hypot(c.px, c.pz); if (d < bd) { bd = d; best = c; }
+  }
+  return best;
+}
+function flyTo(cl, shift = { x: 0, z: 0 }, dur = 1300) {
+  const tx = cl.cx - shift.x, tz = cl.cz - shift.z;
+  const dx = mod(tx - S.off.x + W / 2, W) - W / 2;
+  const dz = mod(tz - S.off.y + H / 2, H) - H / 2;
+  S.vel.set(0, 0);
+  S.fly = { from: S.off.clone(), d: new THREE.Vector2(dx, dz), t0: performance.now(), dur: reduceMotion ? 1 : dur };
+}
+
+// ── matching (filters / services / highlight) ─────────
+function dimFor(p) {
+  if (S.highlight) return S.highlight === p ? 0 : 0.85;
+  if (S.service) return p.services.includes(S.service) ? 0 : 0.85;
+  if (S.filter) return p.cats.includes(S.filter) ? 0 : 0.85;
+  if (S.active) return S.active.project === p ? 0 : 0.5;
+  return 0;
+}
+
+// ── loop ──────────────────────────────────────────────
+const clock = new THREE.Clock();
+const coordX = $('#cx'), coordZ = $('#cz');
+let frame = 0;
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const f = dt * 60;
+  const now = performance.now();
+  shared.uTime.value += dt;
+
+  // motion
+  if (S.fly) {
+    const t = clamp((now - S.fly.t0) / S.fly.dur, 0, 1);
+    const e = easeInOutCubic(t);
+    S.off.set(S.fly.from.x + S.fly.d.x * e, S.fly.from.y + S.fly.d.y * e);
+    S.speed = lerp(S.speed, Math.sin(Math.PI * t) * S.fly.d.length() * 0.03, 0.2);
+    if (t >= 1) S.fly = null;
+  } else if (!S.dragging) {
+    S.off.x += S.vel.x * f; S.off.y += S.vel.y * f;
+    const damp = Math.pow(0.925, f);
+    S.vel.multiplyScalar(damp);
+    if (S.vel.lengthSq() < 1e-8) S.vel.set(0, 0);
+    // gentle idle drift after a while
+    if (S.ready && !reduceMotion && !S.active && now - S.lastInteract > 9000) S.off.x += 0.0016 * f;
+    S.speed = lerp(S.speed, S.vel.length(), 0.15);
+  } else {
+    S.speed = lerp(S.speed, S.vel.length(), 0.3);
+  }
+
+  // warp: bend + zoom-out with speed
+  const warp = reduceMotion ? 0 : clamp(S.speed * 0.9, 0, 0.22);
+  shared.uBend.value = lerp(shared.uBend.value, BASE_BEND + warp * 0.035, 0.12);
+  S.dz = lerp(S.dz, warp * 0.55 + (S.dragging ? 0.04 : 0), 0.08);
+  S.zoom = lerp(S.zoom, S.zoomT, 0.08);
+
+  // camera (intro swoop)
+  const it = S.introStart < 0 ? 0 : clamp((now - S.introStart) / 2600, 0, 1);
+  const ie = easeOutExpo(it);
+  const target = CAM_BASE.clone().multiplyScalar(S.zoom * (1 + S.dz));
+  camera.position.lerpVectors(CAM_INTRO, target, ie);
+  camera.lookAt(LOOK);
+  gridMat.uniforms.uGridA.value = 0.13 * clamp(it * 2, 0, 1);
+
+  // grid offset
+  gridMat.uniforms.uOffset.value.set(mod(S.off.x, W), mod(S.off.y, H));
+
+  // tiles
+  const introT = S.introStart < 0 ? -1 : (now - S.introStart) / 1000;
+  for (const c of clusters) {
+    c.px = mod(c.cx - S.off.x + W / 2, W) - W / 2;
+    c.pz = mod(c.cz - S.off.y + H / 2, H) - H / 2;
+  }
+  const hov = S.hover, hovC = hov && hov.cluster;
+  for (const t of tiles) {
+    if (!t.mesh) continue;
+    const c = t.cluster;
+    const x = c.px + t.lx, z = c.pz + t.lz;
+    t.mesh.position.set(x, 0, z);
+    t.mesh.visible = Math.abs(x) < 20 && Math.abs(z) < 15.5;
+    if (t.revealAt === undefined && introT >= 0) t.revealAt = 0.35 + Math.hypot(x, z * 1.3) * 0.06 + Math.random() * 0.12;
+    if (introT >= 0) t.reveal = reduceMotion ? 1 : clamp((introT - t.revealAt) / 0.9, 0, 1);
+    const isA = S.active && S.active === c;
+    const liftT = t === hov ? 0.16 : (c === hovC ? 0.05 : (isA ? 0.06 : 0));
+    t.lift = lerp(t.lift, liftT, 0.14);
+    t.hi = lerp(t.hi, t === hov ? 1 : (isA ? 0.35 : 0), 0.15);
+    t.dim = lerp(t.dim, dimFor(c.project), 0.1);
+    t.u.uLift.value = t.lift; t.u.uHi.value = t.hi; t.u.uDim.value = t.dim;
+    t.u.uReveal.value = easeOutCubic(t.reveal);
+  }
+
+  // hover pick
+  if (S.ready && finePointer && S.mouse.inside && !S.dragging && frame % 2 === 0) {
+    const t = pick(S.mouse.x, S.mouse.y);
+    if (t !== S.hover) {
+      S.hover = t;
+      cursor.classList.toggle('tile', !!t);
+      if (t) { cName.textContent = t.cluster.project.name; cCat.textContent = t.cluster.project.cats.map(catLabel).join(' · ') + ' — View'; }
+    }
+  } else if (!S.mouse.inside && S.hover) { S.hover = null; cursor.classList.remove('tile'); }
+
+  // cursor follow
+  cx = lerp(cx, S.mouse.x, 0.3); cy = lerp(cy, S.mouse.y, 0.3);
+  cursor.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+  cursor.classList.toggle('off', !S.mouse.inside);
+
+  // coords
+  if (frame % 3 === 0) { coordX.textContent = S.off.x.toFixed(6); coordZ.textContent = (-S.off.y).toFixed(6); }
+
+  renderer.render(scene, camera);
+  frame++;
+}
+
+// ── mascot eyes ───────────────────────────────────────
+const eyes = $('.mascot .eyes');
+addEventListener('pointermove', (e) => {
+  if (!eyes) return;
+  const r = eyes.ownerSVGElement.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const a = Math.atan2(dy, dx), m = Math.min(1, Math.hypot(dx, dy) / 300);
+  eyes.setAttribute('transform', `translate(${Math.cos(a) * 2 * m} ${Math.sin(a) * 1.6 * m})`);
+}, { passive: true });
+
+// ── UI content ────────────────────────────────────────
+// ticker
+$('#ticker').innerHTML = [...NEWS, ...NEWS].map((n) => `<span>${n}</span>`).join('');
+
+// filter counts + toggles
+$$('.filters button').forEach((b) => {
+  const cat = b.dataset.filter;
+  b.querySelector('sup').textContent = PROJECTS.filter((p) => p.cats.includes(cat)).length;
+  b.addEventListener('click', () => {
+    S.filter = S.filter === cat ? null : cat;
+    $$('.filters button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.filter === S.filter)));
+    interacted();
+  });
+});
+
+// services (about)
+$('#svc').innerHTML = Object.entries(SERVICES).map(([cat, list], gi) => `
+  <div class="svc-group st" style="--i:${4 + gi}">
+    <h3>${cat === 'Digital' ? 'Digital' : cat}</h3>
+    <ul>${list.map((s) => `<li data-service="${s}">${s}<span>${PROJECTS.filter((p) => p.services.includes(s)).length}</span></li>`).join('')}</ul>
+  </div>`).join('');
+$$('#svc li').forEach((li) => {
+  li.addEventListener('mouseenter', () => (S.service = li.dataset.service));
+  li.addEventListener('mouseleave', () => (S.service = null));
+});
+$$('#p-about .st').forEach((el, i) => el.style.setProperty('--i', i));
+
+// index
+$('#ix-count').textContent = `${PROJECTS.length} projects`;
+$('#ix-list').innerHTML = PROJECTS.map((p, i) => `
+  <li><a class="ix-row" href="#/project/${p.slug}" data-slug="${p.slug}" style="--i:${i}">
+    <span class="n">${String(p.n).padStart(2, '0')}</span><span class="t">${p.name}</span>
+    <span class="c">${p.cats.map(catLabel).join(', ')}</span><span class="y">${p.year}</span>
+  </a></li>`).join('');
+$$('#p-index .st').forEach((el, i) => el.style.setProperty('--i', i));
+const peek = $('#ix-peek'); const peekCache = new Map();
+$$('.ix-row').forEach((a) => {
+  const p = PROJECTS.find((x) => x.slug === a.dataset.slug);
+  a.addEventListener('mouseenter', () => {
+    S.highlight = p;
+    const cl = nearestCluster(p); if (cl) flyTo(cl, { x: innerWidth < 860 ? 0 : innerWidth * 0.17 * worldPerPx(), z: 0 }, 900);
+    if (!peekCache.has(p)) peekCache.set(p, drawTile('wordmark', p, 440, 300, p.n * 13).toDataURL('image/jpeg', 0.85));
+    peek.src = peekCache.get(p); peek.classList.add('on');
+  });
+  a.addEventListener('mousemove', (e) => { peek.style.left = e.clientX + 24 + 'px'; peek.style.top = e.clientY - 70 + 'px'; });
+  a.addEventListener('mouseleave', () => { S.highlight = null; peek.classList.remove('on'); });
+});
+
+// contact
+$('#ct-lines').innerHTML = `
+  ${BRAND.phones.map((n) => `<a href="tel:${n.replace(/[^+\d]/g, '')}">${n}</a>`).join('')}
+  <a href="mailto:${BRAND.email}">${BRAND.email}</a>
+  <div class="soc">${BRAND.socials.map((s) => `<a href="${s.href}">${s.label}</a>`).join('')}</div>`;
+$$('#p-contact .st').forEach((el, i) => el.style.setProperty('--i', i));
+$('#ct-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const f = e.target; let ok = true;
+  $$('input[required]:not([type=radio])', f).forEach((i) => { const bad = !i.value.trim() || (i.type === 'email' && !/^\S+@\S+\.\S+$/.test(i.value)); i.classList.toggle('invalid', bad); if (bad) ok = false; });
+  const budget = f.querySelector('input[name=budget]:checked');
+  $('.budget', f).classList.toggle('invalid', !budget); if (!budget) ok = false;
+  const msg = $('#form-msg');
+  if (!ok) { msg.className = 'form-msg mono err'; msg.textContent = 'Please fill in the highlighted fields.'; return; }
+  msg.className = 'form-msg mono ok'; msg.textContent = 'Thanks — we’ll be in touch within one business day.';
+  f.reset();
+});
+
+// project panel
+function renderProject(p, cl) {
+  const idx = PROJECTS.indexOf(p);
+  const prev = PROJECTS[mod(idx - 1, PROJECTS.length)], next = PROJECTS[mod(idx + 1, PROJECTS.length)];
+  const pp = $('#pp');
+  pp.innerHTML = `
+    <div class="pp-top st"><span class="mono muted">Nº ${String(p.n).padStart(2, '0')} / ${PROJECTS.length} — ${p.sector}</span>
+      <button class="pp-close" type="button" aria-label="Close project"><svg viewBox="0 0 14 14"><path d="M1 1l12 12M13 1L1 13"/></svg></button></div>
+    <h2 class="pp-title st">${p.name}</h2>
+    <p class="pp-head st">${p.headline}</p>
+    <div class="chips st">${p.cats.map((c) => `<span class="chip on">${catLabel(c)}</span>`).join('')}${p.services.map((s) => `<span class="chip">${s}</span>`).join('')}</div>
+    <p class="st">${p.blurb}</p>
+    <dl class="pp-meta st"><dt>Year</dt><dd>${p.year}</dd><dt>Sector</dt><dd>${p.sector}</dd><dt>Result</dt><dd>${p.stat} ${p.statLabel.toLowerCase()}</dd></dl>
+    <div class="pp-gallery st"></div>
+    <nav class="pp-nav st"><a href="#/project/${prev.slug}"><span>← Previous</span><b>${prev.name}</b></a><a class="next" href="#/project/${next.slug}"><span>Next →</span><b>${next.name}</b></a></nav>`;
+  $$('.st', pp).forEach((el, i) => el.style.setProperty('--i', i));
+  $('.pp-close', pp).onclick = () => (location.hash = '#/');
+  pp.scrollTop = 0;
+  const gal = $('.pp-gallery', pp);
+  const items = [...cl.tiles].sort((a, b) => (b.span - a.span));
+  items.forEach((t, i) => {
+    const fig = document.createElement('figure');
+    fig.className = t.span > 1 ? 'w' : '';
+    fig.style.setProperty('--ar', `${t.w} / ${t.h}`);
+    const img = new Image(); img.alt = `${p.name} — ${t.kind}`; img.decoding = 'async';
+    fig.appendChild(img); gal.appendChild(fig);
+    setTimeout(() => {
+      const s = 3;
+      img.src = drawTile(t.kind, p, Math.round(t.w * PXU * s / 1.4), Math.round(t.h * PXU * s / 1.4), t.seed).toDataURL('image/jpeg', 0.9);
+      img.onload = () => requestAnimationFrame(() => { fig.classList.add('in'); img.classList.add('in'); });
+    }, 380 + i * 110);
+  });
+}
+
+// ── router ────────────────────────────────────────────
+const panels = { about: $('#p-about'), index: $('#p-index'), contact: $('#p-contact'), project: $('#p-project') };
+function setPanel(name, open) {
+  const el = panels[name];
+  el.classList.toggle('is-open', open);
+  if (open) el.removeAttribute('inert'); else el.setAttribute('inert', '');
+}
+function route() {
+  const [a, b] = location.hash.replace(/^#\/?/, '').split('/');
+  const view = a || 'home';
+  document.body.dataset.view = view;
+  Object.keys(panels).forEach((k) => setPanel(k, k === view));
+  $$('[data-nav]').forEach((n) => (n.dataset.nav === view ? n.setAttribute('aria-current', 'page') : n.removeAttribute('aria-current')));
+  S.highlight = null; S.service = null; peek.classList.remove('on');
+  if (view === 'project' && b) {
+    const p = PROJECTS.find((x) => x.slug === b);
+    if (!p) { location.hash = '#/'; return; }
+    const cl = S.pendingCluster && S.pendingCluster.project === p ? S.pendingCluster : nearestCluster(p);
+    S.pendingCluster = null; S.active = cl;
+    renderProject(p, cl);
+    document.title = `${p.name} – ${FULL}`;
+    requestAnimationFrame(() => { S.zoomT = baseZoom() * (innerWidth < 860 ? 0.9 : 0.8); flyTo(cl, panelShiftWorld()); });
+  } else {
+    if (S.active) S.zoomT = baseZoom();
+    S.active = null;
+    document.title = view === 'home' ? FULL : `${view[0].toUpperCase() + view.slice(1)} – ${FULL}`;
+  }
+}
+addEventListener('hashchange', route);
+
+// ── loader ────────────────────────────────────────────
+function startGlobe() {
+  const cv = $('#globe'); const ctx = cv.getContext('2d');
+  const dpr = Math.min(2, devicePixelRatio), S0 = 240, R0 = 92;
+  cv.width = S0 * dpr; cv.height = S0 * dpr; ctx.scale(dpr, dpr);
+  const cols = ['#7B6DFF', '#C6FF3D', '#FF6FB5', '#FFFDDB'];
+  let raf, run = true;
+  const proj = (lat, lon, rot) => {
+    const cl = Math.cos(lat);
+    const x = cl * Math.sin(lon + rot), y = Math.sin(lat), z = cl * Math.cos(lon + rot);
+    const tl = 0.42, y2 = y * Math.cos(tl) - z * Math.sin(tl), z2 = y * Math.sin(tl) + z * Math.cos(tl);
+    return [S0 / 2 + x * R0, S0 / 2 - y2 * R0, z2];
+  };
+  function draw(t) {
+    if (!run) return;
+    const time = t / 1000, rot = time * 0.6;
+    ctx.clearRect(0, 0, S0, S0);
+    const g = ctx.createRadialGradient(S0 / 2, S0 / 2, R0 * 0.6, S0 / 2, S0 / 2, R0 * 1.25);
+    g.addColorStop(0, 'rgba(255,253,219,0.04)'); g.addColorStop(1, 'rgba(255,253,219,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(S0 / 2, S0 / 2, R0 * 1.25, 0, 7); ctx.fill();
+    const paths = {};
+    const seg = (a, b, lat) => {
+      const front = a[2] + b[2] > 0;
+      const band = mod(Math.floor((lat * 57.3 + 90 + time * 40) / 34), 4);
+      const key = (front ? 'f' : 'b') + band;
+      (paths[key] ||= new Path2D());
+      paths[key].moveTo(a[0], a[1]); paths[key].lineTo(b[0], b[1]);
+    };
+    for (let i = 0; i < 24; i++) {
+      const lon = (i / 24) * Math.PI * 2; let prev = null;
+      for (let j = 0; j <= 36; j++) { const lat = -Math.PI / 2 + (j / 36) * Math.PI; const p = proj(lat, lon, rot); if (prev) seg(prev, p, lat); prev = p; }
+    }
+    for (let k = -5; k <= 5; k++) {
+      const lat = (k / 6) * (Math.PI / 2); let prev = null;
+      for (let j = 0; j <= 48; j++) { const lon = (j / 48) * Math.PI * 2; const p = proj(lat, lon, rot); if (prev) seg(prev, p, lat); prev = p; }
+    }
+    ctx.lineWidth = 0.8;
+    for (const [k, p] of Object.entries(paths)) {
+      ctx.strokeStyle = cols[+k[1]];
+      ctx.globalAlpha = k[0] === 'f' ? 0.9 : 0.12;
+      ctx.stroke(p);
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(draw);
+  }
+  raf = requestAnimationFrame(draw);
+  return () => { run = false; cancelAnimationFrame(raf); };
+}
+
+function typeLoaderName() {
+  const el = $('.ld-logo .w'); const name = BRAND.name; let i = 0;
+  if (reduceMotion) { el.textContent = name; return; }
+  const t = setInterval(() => { el.textContent = name.slice(0, ++i); if (i >= name.length) clearInterval(t); }, 120);
+}
+
+async function boot() {
+  typeLoaderName();
+  const stopGlobe = startGlobe();
+  const pctEl = $('#ld-pct');
+  let shown = 0, real = 0;
+  const counter = setInterval(() => { shown = Math.min(real, shown + 2); pctEl.textContent = String(Math.floor(shown)).padStart(3, '0'); }, 16);
+
+  const fontLoads = ['700 40px "Bricolage Grotesque"', '400 40px "Instrument Serif"', 'italic 400 40px "Instrument Serif"', '500 40px Inter', '600 40px Inter', '500 40px "Roboto Mono"', '800 40px Syne']
+    .map((f) => document.fonts.load(f));
+  await Promise.race([Promise.all(fontLoads), new Promise((r) => setTimeout(r, 3500))]);
+  real = 12;
+
+  for (let i = 0; i < tiles.length; i++) {
+    makeMesh(tiles[i]);
+    if (i % 6 === 5) { real = 12 + (i / tiles.length) * 80; await new Promise((r) => setTimeout(r, 0)); }
+  }
+  // warm GPU uploads
+  renderer.compile(scene, camera);
+  renderer.render(scene, camera);
+  real = 100;
+  await new Promise((r) => { const w = () => (shown >= 100 ? r() : setTimeout(w, 30)); w(); });
+  clearInterval(counter);
+  await new Promise((r) => setTimeout(r, 250));
+
+  $('#loader').classList.add('done');
+  setTimeout(stopGlobe, 1300);
+  document.body.classList.add('ready');
+  S.introStart = performance.now();
+  S.lastInteract = performance.now();
+  setTimeout(() => { S.ready = true; }, 600);
+  route();
+}
+
+requestAnimationFrame(tick);
+boot();

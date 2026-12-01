@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>qwerty</title>
+  <meta name="description" content="An endless, draggable table of brands, digital products and motion work." />
+  <meta name="theme-color" content="#181616" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23181616'/%3E%3Crect x='10' y='16' width='44' height='40' rx='9' fill='%235B4BFF'/%3E%3Crect x='10' y='8' width='44' height='38' rx='9' fill='%23FFFDDB'/%3E%3Ctext x='19' y='34' font-family='Arial,sans-serif' font-weight='700' font-size='24' fill='%23181616'%3Eq%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=Roboto+Mono:wght@400;500&family=Syne:wght@700;800&display=swap" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }</script>
+</head>
+<body data-view="home">
+
+  <!-- ░░ Loader ░░ -->
+  <div id="loader" aria-live="polite">
+    <div class="ld-logo"><span class="w"></span><span class="l"></span><i class="caret"></i></div>
+    <canvas id="globe" width="240" height="240" aria-hidden="true"></canvas>
+    <div class="ld-meta"><span>Loading the table</span><span id="ld-pct">000</span></div>
+  </div>
+
+  <!-- ░░ WebGL stage ░░ -->
+  <canvas id="gl" aria-label="Draggable grid of projects. Use the Index for a list."></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <!-- ░░ Header ░░ -->
+  <header class="hdr">
+    <nav class="hdr-navl" aria-label="Primary">
+      <a href="#/" data-nav="home" class="roll"><span><b>Home</b><b aria-hidden="true">Home</b></span></a>
+      <a href="#/about" data-nav="about" class="roll"><span><b>About</b><b aria-hidden="true">About</b></span></a>
+      <a href="#/index" data-nav="index" class="roll"><span><b>Index</b><b aria-hidden="true">Index</b></span></a>
+    </nav>
+    <div class="hdr-e1"></div>
+    <div class="hdr-mascot" aria-hidden="true">
+      <svg viewBox="0 0 120 90" class="mascot">
+        <g class="sparks">
+          <path d="M27 24 L19 17" /><path d="M23 38 L13 37" /><path d="M93 24 L101 17" /><path d="M97 38 L107 37" />
+        </g>
+        <g class="key">
+          <rect class="key-base" x="30" y="30" width="60" height="44" rx="10" />
+          <g class="key-top">
+            <rect class="key-face" x="30" y="20" width="60" height="44" rx="10" />
+            <text class="legend" x="38" y="35">q</text>
+            <g class="eyes"><g class="eye"><circle cx="53.5" cy="45" r="4.2" /></g><g class="eye"><circle cx="66.5" cy="45" r="4.2" /></g></g>
+            <path d="M55 53.5 Q60 57.5 65 53.5" class="mouth" />
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="hdr-tagl">
+      <div class="filters" role="group" aria-label="Filter projects">
+        <button type="button" data-filter="Branding" aria-pressed="false">Branding<sup></sup></button><i>+</i>
+        <button type="button" data-filter="Digital" aria-pressed="false">Web<sup></sup></button><i>+</i>
+        <button type="button" data-filter="Motion" aria-pressed="false">Motion<sup></sup></button>
+      </div>
+    </div>
+    <a class="hdr-logo" href="#/" aria-label="qwerty home">
+      <svg class="logo-mark" viewBox="0 0 36 36" aria-hidden="true"><rect class="km-base" x="2" y="8" width="32" height="26" rx="7" /><g class="km-top"><rect class="km-face" x="2" y="2" width="32" height="25" rx="7" /><text x="8.5" y="19.5">q</text></g></svg>
+      <span class="w">qwerty</span><span class="l"></span><i class="caret"></i>
+    </a>
+    <div class="hdr-tagr" id="tagr">Every Brand Starts With A Keystroke</div>
+    <div class="hdr-e2"></div>
+    <nav class="hdr-navr" aria-label="Social">
+      <a href="#" class="roll" id="soc1"><span><b>Insta</b><b aria-hidden="true">Insta</b></span></a>
+      <a href="#" class="roll" id="soc2"><span><b>Link</b><b aria-hidden="true">Link</b></span></a>
+    </nav>
+    <a class="hdr-cta" href="#/contact"><span class="roll-y"><b>Start A Project</b><b aria-hidden="true">Start A Project</b></span></a>
+  </header>
+
+  <!-- ░░ HUD ░░ -->
+  <div class="coord l" aria-hidden="true"><span>X</span><b id="cx">0.000000</b></div>
+  <div class="coord r" aria-hidden="true"><span>Z</span><b id="cz">0.000000</b></div>
+
+  <div class="hud-l">
+    <button type="button" class="hbtn" id="zoom-out" aria-label="Zoom out">−</button>
+    <button type="button" class="hbtn" id="zoom-in" aria-label="Zoom in">+</button>
+    <button type="button" class="hbtn wide" id="surprise">Surprise me</button>
+  </div>
+
+  <div class="ticker" aria-label="Studio news">
+    <div class="ticker-track" id="ticker"></div>
+  </div>
+
+  <div class="hint" id="hint" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg>
+    <span>Drag, scroll or use arrow keys</span>
+  </div>
+
+  <a class="cta-float" href="#/contact">Start A Project</a>
+
+  <!-- ░░ Panels ░░ -->
+  <aside class="panel left" id="p-about" aria-label="About" inert>
+    <div class="panel-scroll">
+      <h1 class="ph st">We Are qwerty</h1>
+      <p class="st">qwerty is the studio’s open sketchbook: every identity, product and motion system we’ve shipped, spread out on one endless table. Drag around, get a little lost, find something you like.</p>
+      <p class="st">We partner with teams who have something worth building, from first-time founders to household names stepping into a new chapter. Every brand deserves its own story.</p>
+      <p class="st muted">Hover any service below to light up the work behind it.</p>
+      <div id="svc"></div>
+    </div>
+  </aside>
+
+  <aside class="panel left" id="p-index" aria-label="Project index" inert>
+    <div class="panel-scroll">
+      <div class="ix-head st"><h2 class="ph sm">Index</h2><span class="mono muted" id="ix-count"></span></div>
+      <div class="ix-cols st mono muted"><span>Nº</span><span>Project</span><span>Discipline</span><span>Year</span></div>
+      <ol class="ix-list" id="ix-list"></ol>
+    </div>
+  </aside>
+  <img class="ix-peek" id="ix-peek" alt="" />
+
+  <aside class="panel right" id="p-contact" aria-label="Start a project" inert>
+    <div class="panel-scroll">
+      <h2 class="ph st">Big idea? You know where to find us.</h2>
+      <p class="st">Book a short intro call to talk through your next launch, rebrand or product, and how we can help.</p>
+      <div class="ct-lines st mono" id="ct-lines"></div>
+      <form class="ct-form st" id="ct-form" novalidate>
+        <div class="row2">
+          <label><span>Name *</span><input name="name" required autocomplete="name" /></label>
+          <label><span>Email *</span><input name="email" type="email" required autocomplete="email" /></label>
+        </div>
+        <div class="row2">
+          <label><span>Company *</span><input name="company" required autocomplete="organization" /></label>
+          <label><span>Phone</span><input name="phone" type="tel" autocomplete="tel" /></label>
+        </div>
+        <fieldset class="budget">
+          <legend>Budget *</legend>
+          <label><input type="radio" name="budget" value="<25k" required /><span>Under $25k</span></label>
+          <label><input type="radio" name="budget" value="25-50k" /><span>$25k – $50k</span></label>
+          <label><input type="radio" name="budget" value="50-100k" /><span>$50k – $100k</span></label>
+          <label><input type="radio" name="budget" value="100k+" /><span>$100k+</span></label>
+        </fieldset>
+        <label class="full"><span>Tell us about it</span><textarea name="msg" rows="4" placeholder="A short description of your project is always best :)"></textarea></label>
+        <button class="submit" type="submit"><span class="roll-y"><b>Let’s Connect</b><b aria-hidden="true">Let’s Connect</b></span></button>
+        <p class="form-msg mono" id="form-msg" role="status"></p>
+      </form>
+    </div>
+  </aside>
+
+  <aside class="panel right wide" id="p-project" aria-label="Project" inert>
+    <div class="panel-scroll" id="pp"></div>
+  </aside>
+
+  <!-- ░░ Cursor ░░ -->
+  <div id="cursor" aria-hidden="true">
+    <div class="c-ring"></div>
+    <div class="c-label"><span class="c-name"></span><span class="c-cat"></span></div>
+  </div>
+
+  <noscript><p style="padding:2rem;color:#FFFDDB">This experience needs JavaScript and WebGL.</p></noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -20,7 +20,10 @@ const CW = 1.4, CH = 1.0, GAP = 0.08;          // cell size (world units)
 const COLS = 6, ROWS = 8, PITCH_X = 5, PITCH_Z = 4;
 const W = COLS * PITCH_X * CW, H = ROWS * PITCH_Z * CH;
 const PXU = 256;                                 // texture px per world unit
-const BASE_BEND = 0.0125;
+const BASE_BEND = 0.02;
+// Bend mostly front-to-back (a floor rolling away over the horizon) and only
+// a little side-to-side. 1.0 here would make it a dome again.
+const BEND_X = 0.3;
 const CAM_BASE = new THREE.Vector3(0, 14.2, 10.2);
 const LOOK = new THREE.Vector3(0, 0, -0.2);
 const CAM_INTRO = new THREE.Vector3(0, 40, 3);
@@ -70,8 +73,8 @@ const gridMat = new THREE.ShaderMaterial({
     uniform float uBend; varying vec2 vXZ; varying float vDist;
     void main(){
       vec4 wp = modelMatrix * vec4(position,1.0);
-      vXZ = wp.xz; float d2 = dot(wp.xz, wp.xz);
-      wp.y -= d2 * uBend; vDist = sqrt(d2);
+      vXZ = wp.xz; vDist = length(wp.xz);
+      wp.y -= (wp.x * wp.x * ${BEND_X.toFixed(3)} + wp.z * wp.z) * uBend;
       gl_Position = projectionMatrix * viewMatrix * wp;
     }`,
   fragmentShader: /* glsl */`
@@ -97,9 +100,8 @@ const TILE_VS = /* glsl */`
     vec4 wp = modelMatrix * vec4(position,1.0);
     float r = 1.0 - uReveal;
     wp.y += uLift + r * r * 2.6;
-    float d2 = wp.x*wp.x + wp.z*wp.z;
-    wp.y -= d2 * uBend;
-    vDist = sqrt(d2);
+    wp.y -= (wp.x * wp.x * ${BEND_X.toFixed(3)} + wp.z * wp.z) * uBend;
+    vDist = length(wp.xz);
     gl_Position = projectionMatrix * viewMatrix * wp;
   }`;
 const TILE_FS = /* glsl */`
@@ -130,16 +132,16 @@ function buildLayout() {
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const R = rng(9001 + i * 131);
     const project = PROJECTS[i % PROJECTS.length];
-    const startCol = c * PITCH_X + (r % 2 ? 2 : 0) + (R() < 0.5 ? 0 : 1);
-    const startRow = r * PITCH_Z + (R() < 0.3 ? 1 : 0);
-    const nRows = R() < 0.08 ? 1 : 2;
+    // Every cluster is a tidy 3-wide × 2-tall block sitting on a regular
+    // lattice, so rows and columns of clusters line up across the whole table.
+    const startCol = c * PITCH_X;
+    const startRow = r * PITCH_Z;
+    const nRows = 2;
     const kinds = ['wordmark', ...shuffle([...KIND_POOL], R)];
     const tiles = []; let k = 0;
     for (let rr = 0; rr < nRows; rr++) {
-      const rowOff = rr === 0 ? 0 : (R() < 0.5 ? 0 : 1);
-      const maxCells = 3 - rowOff;
-      const target = rr === 0 ? 3 : Math.min(maxCells, 2 + Math.floor(R() * 2));
-      let col = startCol + rowOff, used = 0;
+      const target = 3;
+      let col = startCol, used = 0;
       while (used < target) {
         const kind = kinds[k % kinds.length]; k++;
         const span = WIDE_OK.includes(kind) && used + 2 <= target && R() < 0.32 ? 2 : 1;
@@ -170,9 +172,38 @@ function tileGeo(w, h) {
   return geoCache.get(key);
 }
 const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+// ── real project images ───────────────────────────────
+// A project's photos (data.js → IMAGES) replace the generated artwork.
+// Each image is loaded once and cropped to fill whatever card it lands on.
+const imgCache = new Map();
+function loadImg(src) {
+  if (!imgCache.has(src)) {
+    imgCache.set(src, new Promise((res) => {
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async';
+      im.onload = () => res(im);
+      im.onerror = () => { console.warn(`Could not load project image: ${src}`); res(null); };
+      im.src = src;
+    }));
+  }
+  return imgCache.get(src);
+}
+function imageFor(t) {
+  const imgs = t.cluster.project.images;
+  return imgs.length ? imgs[t.cluster.tiles.indexOf(t) % imgs.length] : null;
+}
+function drawCover(cv, im) {
+  const ctx = cv.getContext('2d');
+  const s = Math.max(cv.width / im.naturalWidth, cv.height / im.naturalHeight);
+  const w = im.naturalWidth * s, h = im.naturalHeight * s;
+  ctx.drawImage(im, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+}
+
 function makeMesh(t) {
   const cv = drawTile(t.kind, t.cluster.project, Math.round(t.w * PXU), Math.round(t.h * PXU), t.seed);
   const tex = new THREE.CanvasTexture(cv);
+  const src = imageFor(t);
+  if (src) loadImg(src).then((im) => { if (im) { drawCover(cv, im); tex.needsUpdate = true; } });
   tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = maxAniso;
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true;
   const mat = new THREE.ShaderMaterial({
@@ -185,7 +216,7 @@ function makeMesh(t) {
 }
 
 // ── state ─────────────────────────────────────────────
-const baseZoom = () => (innerWidth < 600 ? 1.3 : 1);
+const baseZoom = () => (innerWidth < 600 ? 1.2 : 0.86);
 const S = {
   off: new THREE.Vector2(0, 0), vel: new THREE.Vector2(), dragging: false,
   zoom: baseZoom(), zoomT: baseZoom(), dz: 0, speed: 0,
@@ -233,7 +264,7 @@ function pick(mx, my) {
     const hw = t.w / 2, hh = t.h / 2;
     const q = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([dx, dz]) => {
       const x = p.x + dx, z = p.z + dz;
-      return toScreen(x, t.lift - (x * x + z * z) * b, z);
+      return toScreen(x, t.lift - (x * x * BEND_X + z * z) * b, z);
     });
     if (inQuad(mx, my, q)) return t;
   }
@@ -245,7 +276,7 @@ const cursor = $('#cursor'), cName = $('.c-name'), cCat = $('.c-cat');
 let cx = innerWidth / 2, cy = innerHeight / 2;
 let down = null, last = null;
 
-function interacted() { S.lastInteract = performance.now(); $('#hint').classList.add('gone'); }
+function interacted() { S.lastInteract = performance.now(); }
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!S.ready) return;
@@ -312,13 +343,6 @@ addEventListener('keydown', (e) => {
   else return;
   S.fly = null; interacted(); e.preventDefault();
 });
-
-$('#zoom-in').onclick = () => (S.zoomT = clamp(S.zoomT * 0.82, 0.55, 1.7));
-$('#zoom-out').onclick = () => (S.zoomT = clamp(S.zoomT / 0.82, 0.55, 1.7));
-$('#surprise').onclick = () => {
-  const p = PROJECTS[Math.floor(Math.random() * PROJECTS.length)];
-  location.hash = `#/project/${p.slug}`;
-};
 
 // touch pinch zoom
 const touches = new Map(); let pinch0 = 0, zoom0 = 1;
@@ -500,7 +524,7 @@ $$('.ix-row').forEach((a) => {
   a.addEventListener('mouseenter', () => {
     S.highlight = p;
     const cl = nearestCluster(p); if (cl) flyTo(cl, { x: innerWidth < 860 ? 0 : innerWidth * 0.17 * worldPerPx(), z: 0 }, 900);
-    if (!peekCache.has(p)) peekCache.set(p, drawTile('wordmark', p, 440, 300, p.n * 13).toDataURL('image/jpeg', 0.85));
+    if (!peekCache.has(p)) peekCache.set(p, p.images[0] || drawTile('wordmark', p, 440, 300, p.n * 13).toDataURL('image/jpeg', 0.85));
     peek.src = peekCache.get(p); peek.classList.add('on');
   });
   a.addEventListener('mousemove', (e) => { peek.style.left = e.clientX + 24 + 'px'; peek.style.top = e.clientY - 70 + 'px'; });
@@ -553,8 +577,9 @@ function renderProject(p, cl) {
     fig.appendChild(img); gal.appendChild(fig);
     setTimeout(() => {
       const s = 3;
-      img.src = drawTile(t.kind, p, Math.round(t.w * PXU * s / 1.4), Math.round(t.h * PXU * s / 1.4), t.seed).toDataURL('image/jpeg', 0.9);
       img.onload = () => requestAnimationFrame(() => { fig.classList.add('in'); img.classList.add('in'); });
+      const real = imageFor(t);
+      img.src = real || drawTile(t.kind, p, Math.round(t.w * PXU * s / 1.4), Math.round(t.h * PXU * s / 1.4), t.seed).toDataURL('image/jpeg', 0.9);
     }, 380 + i * 110);
   });
 }

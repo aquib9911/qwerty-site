@@ -1,4 +1,4 @@
-# qwerty
+# SocialFry
 
 An endless, draggable 3D table of brand, web and motion work.
 
@@ -13,14 +13,14 @@ A single-page portfolio where every project sits as a cluster of cards on a curv
 **Highlights**
 
 - Typing intro loader with a spinning wireframe globe
-- Infinite 3D grid on a curved surface (WebGL, Three.js) that bends and pulls back as you move faster
-- Drag with momentum, scroll, arrow keys, pinch or Ctrl + scroll to zoom
+- Infinite 3D grid that rolls away over the horizon like a floor (WebGL, Three.js), with project clusters in neat rows and columns; it bends and pulls back as you move faster
+- Drag with momentum, scroll, arrow keys; pinch, Ctrl + scroll or the `+` / `−` keys to zoom
 - Hover a card to see the project name; click to fly to it and open its case-study panel
 - **Branding / Web / Motion** filters in the header, with live counts
 - About panel: hover a service to light up the projects that used it
 - Index: a full project list with hover previews
 - Start A Project panel with a contact form
-- Animated keycap logo and keycap mascot
+- Animated speech-bubble logo and a sizzling speech-bubble mascot
 - Works on phones and respects "reduce motion" settings
 - Shareable links, e.g. [`#/project/orbit-pay`](https://aquib9911.github.io/qwerty-site/#/project/orbit-pay)
 
@@ -29,11 +29,10 @@ A single-page portfolio where every project sits as a cluster of cards on a curv
 | Action | How |
 | --- | --- |
 | Explore | Drag the grid, scroll, or use the arrow keys |
-| Zoom | `−` / `+` buttons (bottom left), pinch, or Ctrl + scroll |
+| Zoom | `+` / `−` keys, pinch, or Ctrl + scroll |
 | Open a project | Click any card |
 | Filter | Click **Branding**, **Web** or **Motion** in the header (click again to clear) |
 | Browse the list | **Index** in the top left |
-| Random project | **Surprise me** (bottom left) |
 | Close a panel | Esc, the ✕ button, or **Home** |
 
 ## Files
@@ -43,8 +42,9 @@ A single-page portfolio where every project sits as a cluster of cards on a curv
 | `index.html` | Page layout: header, panels, loader, mascot |
 | `styles.css` | All styling, colours and animations |
 | `app.js` | The 3D grid, drag physics, hover/click, panels and page routing |
-| `data.js` | **Brand settings, the project list and ticker news; edit this first** |
-| `textures.js` | Draws each project's card artwork |
+| `data.js` | **Brand settings, project images, the project list and ticker news; edit this first** |
+| `textures.js` | Draws each project's generated card artwork (used when a project has no images) |
+| `images/` | Your real project photos and mockups |
 
 ## Editing the content
 
@@ -54,10 +54,10 @@ Open `data.js` and change the `BRAND` block at the top:
 
 ```js
 export const BRAND = {
-  name: 'qwerty',
+  name: 'SocialFry',
   suffix: '',
-  taglineRight: 'Every Brand Starts With A Keystroke',
-  email: 'hello@qwerty.studio',
+  taglineRight: 'Fresh Brands, Served Hot',
+  email: 'hello@socialfry.studio',
   phones: ['+1 (555) 014-2290', '+1 (555) 017-8841'],
   socials: [ { label: 'Insta', href: '#' }, { label: 'Link', href: '#' } ],
 };
@@ -78,6 +78,24 @@ Each project is one line in the `RAW` list in `data.js`:
 In order: name, sector, year, disciplines (`Branding`, `Digital`, `Motion`), logo shape (`ring`, `half`, `tri`, `diamond`, `star`, `bars`, `dot2`, `arch`, `leaf`, `wave`, `arrow`), five colours (background, text, three accents), headline, description, headline number, number label.
 
 The card artwork is generated from these values, so no images are needed.
+
+### Real project images
+
+By default every card shows generated artwork. To show real photos or mockups instead:
+
+1. Put the files in the `images/` folder, e.g. `images/orbit-pay/1.jpg` … `6.jpg`.
+2. In `data.js`, list them under `IMAGES`, keyed by the project's slug (its name in lower case, spaces replaced with dashes):
+
+```js
+export const IMAGES = {
+  'orbit-pay': [
+    'images/orbit-pay/1.jpg', 'images/orbit-pay/2.jpg', 'images/orbit-pay/3.jpg',
+    'images/orbit-pay/4.jpg', 'images/orbit-pay/5.jpg', 'images/orbit-pay/6.jpg',
+  ],
+};
+```
+
+Each project is a block of 6 cards; images fill them in order and repeat if there are fewer than 6. They're cropped to fill each card, and they're also used in the project panel and the Index preview. Landscape images around 3:2 to 4:3 fit best.
 
 ### News ticker
 

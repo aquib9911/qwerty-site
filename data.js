@@ -2,15 +2,30 @@
 //  BRAND CONFIG — swap these values to rebrand the whole site.
 // ─────────────────────────────────────────────────────────────
 export const BRAND = {
-  name: 'qwerty',
+  name: 'SocialFry',
   suffix: '',
-  taglineRight: 'Every Brand Starts With A Keystroke',
-  email: 'hello@qwerty.studio',
+  taglineRight: 'Fresh Brands, Served Hot',
+  email: 'hello@socialfry.studio',
   phones: ['+1 (555) 014-2290', '+1 (555) 017-8841'],
   socials: [
     { label: 'Insta', href: '#' },
     { label: 'Link', href: '#' },
   ],
+};
+
+// ─────────────────────────────────────────────────────────────
+//  PROJECT IMAGES — real photos / mockups for the cards.
+//  Key = the project's slug (its name in lower case, spaces → dashes).
+//  Put the files in the images/ folder and list them here. Each project
+//  shows 6 cards, so give it up to 6 images (fewer will repeat).
+//  Projects with no entry keep their generated artwork.
+//
+//  'orbit-pay': [
+//    'images/orbit-pay/1.jpg', 'images/orbit-pay/2.jpg', 'images/orbit-pay/3.jpg',
+//    'images/orbit-pay/4.jpg', 'images/orbit-pay/5.jpg', 'images/orbit-pay/6.jpg',
+//  ],
+// ─────────────────────────────────────────────────────────────
+export const IMAGES = {
 };
 
 export const SERVICES = {
@@ -79,10 +94,11 @@ export const PROJECTS = RAW.map((r, i) => ({
   stat: r[8],
   statLabel: r[9],
   services: pickServices(r[3], i + 3),
+  images: IMAGES[slugify(r[0])] || [],
 }));
 
 export const NEWS = [
-  'qwerty is now booking projects for Q1 2027',
+  'SocialFry is now booking projects for Q1 2027',
   'Orbit Pay crosses one million users',
   'Kiln Coffee opens its third roastery',
   'Nimbus raises a $32M Series B',

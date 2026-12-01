@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>qwerty</title>
+  <title>SocialFry</title>
   <meta name="description" content="An endless, draggable table of brands, digital products and motion work." />
   <meta name="theme-color" content="#181616" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23181616'/%3E%3Crect x='10' y='16' width='44' height='40' rx='9' fill='%235B4BFF'/%3E%3Crect x='10' y='8' width='44' height='38' rx='9' fill='%23FFFDDB'/%3E%3Ctext x='19' y='34' font-family='Arial,sans-serif' font-weight='700' font-size='24' fill='%23181616'%3Eq%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23181616'/%3E%3Cpath d='M18 14H46Q54 14 54 22V36Q54 44 46 44H28L17 53L19 44H18Q10 44 10 36V22Q10 14 18 14Z' fill='%235B4BFF' transform='translate(0 5)'/%3E%3Cpath d='M18 10H46Q54 10 54 18V32Q54 40 46 40H28L17 49L19 40H18Q10 40 10 32V18Q10 10 18 10Z' fill='%23FFFDDB'/%3E%3Ctext x='24' y='34' font-family='Arial,sans-serif' font-weight='700' font-size='24' fill='%23181616'%3ES%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=Roboto+Mono:wght@400;500&family=Syne:wght@700;800&display=swap" />
@@ -37,16 +37,19 @@
     <div class="hdr-e1"></div>
     <div class="hdr-mascot" aria-hidden="true">
       <svg viewBox="0 0 120 90" class="mascot">
+        <g class="steam">
+          <path d="M48 14 q-3 -4 0 -8 q3 -4 0 -8" /><path d="M60 13 q-3 -4 0 -8 q3 -4 0 -8" /><path d="M72 14 q-3 -4 0 -8 q3 -4 0 -8" />
+        </g>
         <g class="sparks">
           <path d="M27 24 L19 17" /><path d="M23 38 L13 37" /><path d="M93 24 L101 17" /><path d="M97 38 L107 37" />
         </g>
         <g class="key">
-          <rect class="key-base" x="30" y="30" width="60" height="44" rx="10" />
+          <path class="key-base" d="M42 30 H78 Q90 30 90 42 V58 Q90 70 78 70 H54 L40 80 L43 70 Q30 70 30 58 V42 Q30 30 42 30 Z" />
           <g class="key-top">
-            <rect class="key-face" x="30" y="20" width="60" height="44" rx="10" />
-            <text class="legend" x="38" y="35">q</text>
-            <g class="eyes"><g class="eye"><circle cx="53.5" cy="45" r="4.2" /></g><g class="eye"><circle cx="66.5" cy="45" r="4.2" /></g></g>
-            <path d="M55 53.5 Q60 57.5 65 53.5" class="mouth" />
+            <path class="key-face" d="M42 20 H78 Q90 20 90 32 V48 Q90 60 78 60 H54 L40 70 L43 60 Q30 60 30 48 V32 Q30 20 42 20 Z" />
+            <text class="legend" x="37" y="33">S</text>
+            <g class="eyes"><g class="eye"><circle cx="53.5" cy="40" r="4.2" /></g><g class="eye"><circle cx="66.5" cy="40" r="4.2" /></g></g>
+            <path d="M54 48.5 Q60 53.5 66 48.5" class="mouth" />
           </g>
         </g>
       </svg>
@@ -58,11 +61,11 @@
         <button type="button" data-filter="Motion" aria-pressed="false">Motion<sup></sup></button>
       </div>
     </div>
-    <a class="hdr-logo" href="#/" aria-label="qwerty home">
-      <svg class="logo-mark" viewBox="0 0 36 36" aria-hidden="true"><rect class="km-base" x="2" y="8" width="32" height="26" rx="7" /><g class="km-top"><rect class="km-face" x="2" y="2" width="32" height="25" rx="7" /><text x="8.5" y="19.5">q</text></g></svg>
-      <span class="w">qwerty</span><span class="l"></span><i class="caret"></i>
+    <a class="hdr-logo" href="#/" aria-label="SocialFry home">
+      <svg class="logo-mark" viewBox="0 0 36 36" aria-hidden="true"><path class="km-base" d="M9 7H27Q34 7 34 14V23Q34 30 27 30H15L8 36L9.5 30Q2 30 2 23V14Q2 7 9 7Z" /><g class="km-top"><path class="km-face" d="M9 2H27Q34 2 34 9V18Q34 25 27 25H15L8 31L9.5 25Q2 25 2 18V9Q2 2 9 2Z" /><text x="11.5" y="18.5">S</text></g></svg>
+      <span class="w">SocialFry</span><span class="l"></span><i class="caret"></i>
     </a>
-    <div class="hdr-tagr" id="tagr">Every Brand Starts With A Keystroke</div>
+    <div class="hdr-tagr" id="tagr">Fresh Brands, Served Hot</div>
     <div class="hdr-e2"></div>
     <nav class="hdr-navr" aria-label="Social">
       <a href="#" class="roll" id="soc1"><span><b>Insta</b><b aria-hidden="true">Insta</b></span></a>
@@ -75,19 +78,8 @@
   <div class="coord l" aria-hidden="true"><span>X</span><b id="cx">0.000000</b></div>
   <div class="coord r" aria-hidden="true"><span>Z</span><b id="cz">0.000000</b></div>
 
-  <div class="hud-l">
-    <button type="button" class="hbtn" id="zoom-out" aria-label="Zoom out">−</button>
-    <button type="button" class="hbtn" id="zoom-in" aria-label="Zoom in">+</button>
-    <button type="button" class="hbtn wide" id="surprise">Surprise me</button>
-  </div>
-
   <div class="ticker" aria-label="Studio news">
-    <div class="ticker-track" id="ticker"></div>
-  </div>
-
-  <div class="hint" id="hint" aria-hidden="true">
-    <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg>
-    <span>Drag, scroll or use arrow keys</span>
+    <div class="ticker-mask"><div class="ticker-track" id="ticker"></div></div>
   </div>
 
   <a class="cta-float" href="#/contact">Start A Project</a>
@@ -95,8 +87,8 @@
   <!-- ░░ Panels ░░ -->
   <aside class="panel left" id="p-about" aria-label="About" inert>
     <div class="panel-scroll">
-      <h1 class="ph st">We Are qwerty</h1>
-      <p class="st">qwerty is the studio’s open sketchbook: every identity, product and motion system we’ve shipped, spread out on one endless table. Drag around, get a little lost, find something you like.</p>
+      <h1 class="ph st">We Are SocialFry</h1>
+      <p class="st">SocialFry is the studio’s open sketchbook: every identity, product and motion system we’ve shipped, spread out on one endless table. Drag around, get a little lost, find something you like.</p>
       <p class="st">We partner with teams who have something worth building, from first-time founders to household names stepping into a new chapter. Every brand deserves its own story.</p>
       <p class="st muted">Hover any service below to light up the work behind it.</p>
       <div id="svc"></div>

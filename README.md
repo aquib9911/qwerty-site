@@ -2,7 +2,7 @@
 
 An endless, draggable 3D table of brand, web and motion work.
 
-### 🔗 Live site: **[aquib9911.github.io/qwerty-site](https://aquib9911.github.io/qwerty-site/)**
+### 🔗 Live site: **[aquib9911.github.io/socialfry](https://aquib9911.github.io/socialfry/)**
 
 ---
 
@@ -22,7 +22,7 @@ A single-page portfolio where every project sits as a cluster of cards on a curv
 - Start A Project panel with a contact form
 - Animated speech-bubble logo and a sizzling speech-bubble mascot
 - Works on phones and respects "reduce motion" settings
-- Shareable links, e.g. [`#/project/orbit-pay`](https://aquib9911.github.io/qwerty-site/#/project/orbit-pay)
+- Shareable links, e.g. [`#/project/orbit-pay`](https://aquib9911.github.io/socialfry/#/project/orbit-pay)
 
 ## How to use the site
 
@@ -118,7 +118,7 @@ Edit the variables at the top of `styles.css`:
 It needs a small local web server (opening `index.html` directly won't load the scripts):
 
 ```bash
-cd qwerty-site
+cd socialfry
 python3 -m http.server 5173
 ```
 
